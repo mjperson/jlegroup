@@ -58,9 +58,11 @@ Equation numbers in docstrings refer to EY92.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 
 from . import physicalData
 
@@ -92,6 +94,10 @@ __all__ = [
     "ElliotYoung1992Model",
     "ElliotYoung1992ModelTraditional",
     "ElliotYoung1992ModelTraditionalScaleHeight",
+    "temperature_from_fit",
+    "number_density_from_fit",
+    "pressure_from_fit",
+    "atmosphere_from_fit",
 ]
 
 #: Highest power-series truncation order printed in EY92 (Appendix).
@@ -993,6 +999,115 @@ class ElliotYoung1992Model:
             self.focusedFlux = self.nearLimbFlux + self.farLimbFlux
         return self.focusedFlux
 
+    # -- physical-interpretation layer (EY92 Sec. 6 derived quantities) ----
+
+    def _interpretation_constants(self, constants):
+        if constants is not None:
+            return constants
+        if getattr(self, "constants", None) is not None:
+            return self.constants
+        return physicalData.DEFAULT_CONSTANTS
+
+    def _interpretation_input(self, name, value, quantity):
+        if value is None:
+            value = getattr(self, name, None)
+        if value is None:
+            raise ValueError(
+                f"{quantity} requires {name}: the half-light light-curve fit "
+                f"does not determine it (EY92 Sec. 11's composition/mass "
+                f"ambiguity) -- pass {name}=..."
+            )
+        return value
+
+    def _refractivity_at_stp(self, refractivityAtSTP, gas, wavelength_um):
+        if refractivityAtSTP is None:
+            refractivityAtSTP = getattr(self, "refractivityAtSTP", None)
+        if refractivityAtSTP is None:
+            refractivityAtSTP = physicalData.refractivitySTP(gas, wavelength_um)
+        return refractivityAtSTP
+
+    def refractivity(self, radius):
+        """Refractivity nu(r) of the model atmosphere  [Eq. 3.20].
+
+        Fully determined by the light-curve parameterization (no
+        composition, mass, or constants enter).  radius in km.
+        """
+        return refractivity_profile(
+            radius, self.referenceRadius, self.nu0, self.lambda_g0,
+            self.a, self.b,
+        )
+
+    def temperature(self, radius, planetMass=None, meanMolecularMass=None,
+                    constants=None):
+        """Temperature T(r), K, from lambda_g(r) = G M m_mol/(R T r)  [Eq. 3.10].
+
+        The fit determines only T/mu (EY92 Sec. 11): planetMass (kg) and
+        meanMolecularMass (kg/mol, AT the reference/half-light radius;
+        scaled internally by (r/r0)^-a [Eq. 3.1]) must be supplied unless
+        the model was built from physical inputs.  radius in km.
+        """
+        planet_mass = self._interpretation_input(
+            "planetMass", planetMass, "temperature")
+        molar_mass = self._interpretation_input(
+            "meanMolecularMass", meanMolecularMass, "temperature")
+        c = self._interpretation_constants(constants)
+        r = np.asarray(radius, dtype=float)
+        lam = lambda_g(r, self.referenceRadius, self.lambda_g0,
+                       self.a, self.b)
+        # mu(r) = mu_ref (r/r0)^-a  [Eq. 3.1]; meanMolecularMass is the
+        # value at the reference (half-light) radius.
+        molar_r = molar_mass * (r / self.referenceRadius) ** (-self.a)
+        return (c.gravitational * planet_mass * molar_r
+                / (c.gas_constant * lam * (r * 1e3)))
+
+    def numberDensity(self, radius, refractivityAtSTP=None, gas="N2",
+                      wavelength_um=0.7, constants=None):
+        """Number density n(r) = nu(r) L / nu_STP, m^-3  [Eqs. 3.18-3.19].
+
+        Needs the gas refractivity at STP (resolved from gas/wavelength
+        via physicalData when not given) and Loschmidt's number from the
+        constants vintage.  radius in km.
+        """
+        nu_stp = self._refractivity_at_stp(refractivityAtSTP, gas, wavelength_um)
+        c = self._interpretation_constants(constants)
+        return self.refractivity(radius) * c.loschmidt / nu_stp
+
+    def pressure(self, radius, planetMass=None, meanMolecularMass=None,
+                 refractivityAtSTP=None, gas="N2", wavelength_um=0.7,
+                 constants=None):
+        """Pressure p(r) = n(r) k T(r), Pa  [Eq. 3.6].
+
+        Combines numberDensity and temperature, so it needs their inputs;
+        hydrostatic equilibrium [Eq. 3.14] then holds by construction.
+        radius in km.
+        """
+        c = self._interpretation_constants(constants)
+        n = self.numberDensity(radius, refractivityAtSTP, gas,
+                               wavelength_um, constants)
+        t = self.temperature(radius, planetMass, meanMolecularMass, constants)
+        return n * c.boltzmann * t
+
+    def atmosphericProfile(self, radius, planetMass=None,
+                           meanMolecularMass=None, refractivityAtSTP=None,
+                           gas="N2", wavelength_um=0.7, constants=None):
+        """Model atmosphere over a radius grid, as a pandas DataFrame with
+        the CE97 column convention (Radius km, Temperature K, Pressure Pa,
+        NumDensity m^-3, Refractivity) -- directly usable as input to
+        CE97.ChamberlainElliot1997Model / the EPQ03 tooling.
+        """
+        radius = np.asarray(radius, dtype=float)
+        return pd.DataFrame({
+            "Radius": radius,
+            "Temperature": self.temperature(
+                radius, planetMass, meanMolecularMass, constants),
+            "Pressure": self.pressure(
+                radius, planetMass, meanMolecularMass, refractivityAtSTP,
+                gas, wavelength_um, constants),
+            "NumDensity": self.numberDensity(
+                radius, refractivityAtSTP, gas, wavelength_um, constants),
+            "Refractivity": self.refractivity(radius),
+        })
+
 
 class ElliotYoung1992ModelTraditional(ElliotYoung1992Model):
     """EY92 light curve from the traditional half-light parameterization.
@@ -1100,6 +1215,44 @@ class ElliotYoung1992ModelTraditional(ElliotYoung1992Model):
         self.focusedFlux = None  # total model flux
 
 
+    @classmethod
+    def from_boundary_fit(cls, fit, position=None, **options):
+        """Build the model from an EPQ03 boundary fit.
+
+        fit : EPQ03.BoundaryFitResult (duck-typed: needs .values with
+            "r_h"/"lambda_hi"/"b", .d, .order, .variant) -- the output of
+            EPQ03.fit_boundary.  Geometry, series order, and variant are
+            carried over so the model matches the fitted boundary.
+        position : observer-plane radii, km; defaults to an empty array
+            (fine when the model is only used for atmosphericProfile /
+            temperature / pressure / numberDensity).
+        options : any other ElliotYoung1992ModelTraditional keyword
+            (twoLimb, haze, surfaceRadius, referenceFluxLevel, ...).
+
+        Always returns ElliotYoung1992ModelTraditional (the fit is in
+        lambda space), regardless of the subclass it is called on.
+        """
+        nu_h_method = getattr(fit, "nu_h_method", "ey92-4.28")
+        if nu_h_method != "ey92-4.28":
+            warnings.warn(
+                f"from_boundary_fit: fit used nu_h_method={nu_h_method!r}; "
+                "this model derives nu0 from EY92 Eq. 4.28, so nu(r) may "
+                "differ slightly from the fitted boundary's convention.",
+                stacklevel=2,
+            )
+        v = fit.values
+        return ElliotYoung1992ModelTraditional(
+            radiusHalfLight=v["r_h"],
+            lambdaHalfLight=v["lambda_hi"],
+            b=v["b"],
+            planetDistance=fit.d,
+            position=np.empty(0) if position is None else position,
+            seriesOrder=fit.order,
+            seriesVariant=fit.variant,
+            **options,
+        )
+
+
 class ElliotYoung1992ModelTraditionalScaleHeight(ElliotYoung1992ModelTraditional):
     """Traditional half-light parameterization with the scale height as
     the atmosphere-strength parameter instead of lambdaHalfLight.
@@ -1157,3 +1310,100 @@ class ElliotYoung1992ModelTraditionalScaleHeight(ElliotYoung1992ModelTraditional
             seriesOrder=seriesOrder,
             seriesVariant=seriesVariant,
         )
+
+
+# ===========================================================================
+# Atmosphere generation from a fitted (r_h, lambda_hi, b) model
+# ===========================================================================
+# The "basic function" tier: take the traditional fit tuple and radii,
+# return physics.  All are thin wrappers around
+# ElliotYoung1992ModelTraditional's interpretation methods; lambda_hi is
+# the equivalent-isothermal ratio (EPQ03 fit_boundary / Mathematica
+# lambdaHi convention), and a is the molecular-weight exponent (0 unless
+# you know otherwise).  Scalar radius in -> float out; array in -> array.
+
+
+def _model_from_fit(r_h, lambda_hi, b, planetDistance, a, order, variant):
+    return ElliotYoung1992ModelTraditional(
+        radiusHalfLight=r_h, lambdaHalfLight=lambda_hi, b=b,
+        planetDistance=planetDistance, position=np.empty(0), a=a,
+        seriesOrder=order, seriesVariant=variant,
+    )
+
+
+def _match_scalar(radius, value):
+    return float(value) if np.ndim(radius) == 0 else np.asarray(value)
+
+
+def temperature_from_fit(radius, r_h, lambda_hi, b, planetMass,
+                         meanMolecularMass, a=0.0, constants=None):
+    """T(r), K, from a fitted (r_h, lambda_hi, b) EY92 model  [Eq. 3.10].
+
+    Needs planetMass (kg) and meanMolecularMass (kg/mol, at r_h; scaled
+    by (r/r_h)^-a internally): the light curve determines only T/mu.
+    Geometry-free (no planetDistance).  radius km.
+    """
+    if constants is None:
+        constants = physicalData.DEFAULT_CONSTANTS
+    r = np.asarray(radius, dtype=float)
+    lambda_true = lambda_hi - (3.0 * a + 5.0 * b) / 2.0
+    lam = lambda_true * (r / r_h) ** (-(1.0 + a + b))
+    molar_r = meanMolecularMass * (r / r_h) ** (-a)  # [Eq. 3.1], mu at r_h
+    t = (constants.gravitational * planetMass * molar_r
+         / (constants.gas_constant * lam * (r * 1e3)))
+    return _match_scalar(radius, t)
+
+
+def number_density_from_fit(radius, r_h, lambda_hi, b, planetDistance,
+                            a=0.0, gas="N2", wavelength_um=0.7,
+                            refractivityAtSTP=None, constants=None,
+                            order=MAX_ORDER, variant="corrected"):
+    """n(r), m^-3, from a fitted (r_h, lambda_hi, b) EY92 model  [3.18-3.19].
+
+    planetDistance (km) sets nu(r) through the half-light condition
+    [Eqs. 4.26-4.28]; the gas refractivity at STP converts to number
+    density.  radius km.
+    """
+    m = _model_from_fit(r_h, lambda_hi, b, planetDistance, a, order, variant)
+    n = m.numberDensity(radius, refractivityAtSTP, gas, wavelength_um,
+                        constants)
+    return _match_scalar(radius, n)
+
+
+def pressure_from_fit(radius, r_h, lambda_hi, b, planetDistance, planetMass,
+                      meanMolecularMass, a=0.0, gas="N2", wavelength_um=0.7,
+                      refractivityAtSTP=None, constants=None,
+                      order=MAX_ORDER, variant="corrected"):
+    """p(r) = n k T, Pa, from a fitted (r_h, lambda_hi, b) EY92 model.
+
+    Combines number_density_from_fit and temperature_from_fit, so it
+    needs both their inputs.  radius km.
+    """
+    m = _model_from_fit(r_h, lambda_hi, b, planetDistance, a, order, variant)
+    p = m.pressure(radius, planetMass, meanMolecularMass, refractivityAtSTP,
+                   gas, wavelength_um, constants)
+    return _match_scalar(radius, p)
+
+
+def atmosphere_from_fit(radius, r_h, lambda_hi, b, planetDistance,
+                        planetMass, meanMolecularMass, a=0.0, gas="N2",
+                        wavelength_um=0.7, refractivityAtSTP=None,
+                        constants=None, order=MAX_ORDER,
+                        variant="corrected"):
+    """Model atmosphere over a radius grid from a fitted (r_h, lambda_hi, b).
+
+    Returns a pandas DataFrame in the CE97 column convention (Radius km,
+    Temperature K, Pressure Pa, NumDensity m^-3, Refractivity), directly
+    usable as CE97/EPQ03 input.  The EPQ03 workflow is:
+
+        fit = EPQ03.fit_boundary(...)
+        model = ElliotYoung1992ModelTraditional.from_boundary_fit(fit)
+        profile = model.atmosphericProfile(radii, planetMass=...,
+                                           meanMolecularMass=...)
+
+    of which this function is the one-call equivalent.
+    """
+    m = _model_from_fit(r_h, lambda_hi, b, planetDistance, a, order, variant)
+    return m.atmosphericProfile(radius, planetMass, meanMolecularMass,
+                                refractivityAtSTP, gas, wavelength_um,
+                                constants)

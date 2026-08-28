@@ -7,6 +7,30 @@ the recorded version-bump commits; from v0.9.0 onward, tagging happens at releas
 Version scheme: `0.N.0` during development; `1.0.0` (2026-07-18) is the first
 public release.
 
+## [Unreleased]
+
+- **EY92: atmosphere generation from a fitted model** (newly written) — the
+  physical-interpretation layer for the Saunders workflow (EPQ03 boundary fit →
+  physical atmosphere): interpretation methods `temperature` / `pressure` /
+  `numberDensity` / `refractivity` / `atmosphericProfile` on all three EY92
+  model classes (the physical-input class needs no further inputs; the
+  traditional classes take `planetMass`/`meanMolecularMass` (+ gas) at the
+  interpretation step, since the light curve determines only T/μ — EY92
+  Sec. 11), module-level point functions `temperature_from_fit` /
+  `number_density_from_fit` / `pressure_from_fit` and the profile builder
+  `atmosphere_from_fit` (DataFrame in the CE97 column convention, directly
+  usable as CE97/EPQ03 input), and
+  `ElliotYoung1992ModelTraditional.from_boundary_fit(fit)` accepting an
+  `EPQ03.BoundaryFitResult` (carries d/order/variant; warns if the fit's
+  `nu_h_method` is not EY92-4.28). μ(r) follows Eq. 3.1 (`meanMolecularMass`
+  is the value at the model's reference radius); constants follow the
+  vintage switch (CODATA-2022 default). Validated by round trip against the
+  physical-input class, an independent CE97.Atmosphere RK4 hydrostatic
+  cross-check (tolerance documents the CE97 integrator's stage-placement
+  drift, ~7e-3 over 500 km; exact at the shared anchor), and a full circle
+  fit → profile → CE97 forward model reproducing the EY92 analytic curve to
+  1.5e-8.
+
 ## [1.1.0] — 2026-07-22 — Labeling and other improvements to shadowmap
 
 - **shadowmap annotation, zoom, and styling layer** (newly written; no
