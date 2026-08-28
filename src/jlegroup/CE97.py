@@ -13,6 +13,10 @@ Changes by William Saunders:
 Changes by Michael Person:
 - Added top of atmosphere clamp to stabilize higher altitudes.
 - Regularized constants and constant handling.
+- Fixed RK4 stage placement in the atmosphere builders: the call sites
+  passed the already-stepped destination as the stage origin, so every
+  step's stages sampled one full interval beyond the step (isothermal
+  closed-form drift 2.5e-2 over 10 scale heights; 1.6e-7 after the fix).
 """
 
 import numpy as np
@@ -98,8 +102,9 @@ class Atmosphere:
     def rk4(self, func, y, t, dt):
         
         '''Function for implementing Runge-Kutta method
-        y: float
-        t: float
+        y: float, value at the start of the step
+        t: float, independent variable at the start of the step
+           (the stages sample [t, t+dt], so t must be the interval origin)
         dt: float, step size'''
         
         k1 = func(y,t)
@@ -138,17 +143,19 @@ class Atmosphere:
         k = np.argmin(np.square(self.radialDistance-self.referenceRadius))
 
         for i in range(0,k):
-        
+
             #iterate down the atmosphere to the surface
-            r = self.radialDistance[k-1-i]
-            p = self.rk4(self.dP, pressureProfile[0], r, r-self.radialDistance[k-i])
+            r_prev = self.radialDistance[k-i]
+            r_new = self.radialDistance[k-1-i]
+            p = self.rk4(self.dP, pressureProfile[0], r_prev, r_new-r_prev)
             pressureProfile = [p]+pressureProfile
-        
+
         for i in range(0,len(self.radialDistance)-k-1):
-            
+
             #iterate up to the top of atmosphere
-            r = self.radialDistance[k+1+i]
-            p = self.rk4(self.dP, pressureProfile[-1], r, r-self.radialDistance[k+i])
+            r_prev = self.radialDistance[k+i]
+            r_new = self.radialDistance[k+1+i]
+            p = self.rk4(self.dP, pressureProfile[-1], r_prev, r_new-r_prev)
             pressureProfile = pressureProfile + [p]
     
         self.pressureProfile = np.array(pressureProfile)
@@ -255,8 +262,9 @@ class AtmospherefromTprofile:
     def rk4(self, func, y, t, dt):
         
         '''Function for implementing Runge-Kutta method
-        y: float
-        t: float
+        y: float, value at the start of the step
+        t: float, independent variable at the start of the step
+           (the stages sample [t, t+dt], so t must be the interval origin)
         dt: float, step size'''
         
         k1 = func(y,t)
@@ -286,17 +294,19 @@ class AtmospherefromTprofile:
         k = np.argmin(np.square(self.radialDistance-self.referenceRadius))
 
         for i in range(0,k):
-        
+
             #iterate down the atmosphere to the surface
-            r = self.radialDistance[k-1-i]
-            p = self.rk4(self.dP, pressureProfile[0], r, r-self.radialDistance[k-i])
+            r_prev = self.radialDistance[k-i]
+            r_new = self.radialDistance[k-1-i]
+            p = self.rk4(self.dP, pressureProfile[0], r_prev, r_new-r_prev)
             pressureProfile = [p]+pressureProfile
-        
+
         for i in range(0,len(self.radialDistance)-k-1):
-            
+
             #iterate up to the top of atmosphere
-            r = self.radialDistance[k+1+i]
-            p = self.rk4(self.dP, pressureProfile[-1], r, r-self.radialDistance[k+i])
+            r_prev = self.radialDistance[k+i]
+            r_new = self.radialDistance[k+1+i]
+            p = self.rk4(self.dP, pressureProfile[-1], r_prev, r_new-r_prev)
             pressureProfile = pressureProfile + [p]
     
         self.pressureProfile = np.array(pressureProfile)
@@ -404,8 +414,9 @@ class AtmospherefromTpProfile:
     def rk4(self, func, y, t, dt):
         
         '''Function for implementing Runge-Kutta method
-        y: float
-        t: float
+        y: float, value at the start of the step
+        t: float, independent variable at the start of the step
+           (the stages sample [t, t+dt], so t must be the interval origin)
         dt: float, step size'''
         
         k1 = func(y,t)
@@ -448,15 +459,17 @@ class AtmospherefromTpProfile:
         k = np.argmin(np.square(self.pressureProfile-self.referencePressure))
 
         for i in range(0,k):
-            
-            p = self.pressureProfile[k-1-i]
-            r = self.rk4(self.dr, radius[0], p, p-self.pressureProfile[k-i])
+
+            p_prev = self.pressureProfile[k-i]
+            p_new = self.pressureProfile[k-1-i]
+            r = self.rk4(self.dr, radius[0], p_prev, p_new-p_prev)
             radius = [r] + radius
-        
+
         for i in range(0,len(self.pressureProfile)-k-1):
-            
-            p = self.pressureProfile[k+1+i]
-            r = self.rk4(self.dr, radius[-1], p, p-self.pressureProfile[k+i])
+
+            p_prev = self.pressureProfile[k+i]
+            p_new = self.pressureProfile[k+1+i]
+            r = self.rk4(self.dr, radius[-1], p_prev, p_new-p_prev)
             radius = radius + [r]
             
         self.radialDistance = np.array(radius)

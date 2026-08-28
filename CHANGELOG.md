@@ -30,6 +30,26 @@ public release.
   drift, ~7e-3 over 500 km; exact at the shared anchor), and a full circle
   fit → profile → CE97 forward model reproducing the EY92 analytic curve to
   1.5e-8.
+- **Fixed (present since the original 2021 implementation): RK4 stage
+  placement in the CE97 atmosphere builders.** All six integration loops
+  (`Atmosphere.getPressureProfile`, `AtmospherefromTprofile
+  .getPressureProfile`, `AtmospherefromTpProfile.getRadius`) passed the
+  already-stepped destination coordinate to `rk4` as the stage origin, so
+  every step's RK4 stages sampled one full interval beyond the step; the
+  step size itself was correct, making this a pure accuracy (not
+  convergence) defect. Differentially measured 2026-08-28 against closed
+  forms: the isothermal pressure profile (1-km resolution) drifted +2.5e-2
+  over ~15 scale heights, now 1.6e-7; the EY92 hydrostatic cross-check
+  drift of ~7e-3 (b = 0 and −0.5, 500 km span) collapses below 5e-9, and
+  that test's tolerance — which documented the drift — tightens from
+  1.5e-2 to 5e-8; `AtmospherefromTpProfile.getRadius` on a coarse
+  (40-point geomspace) pressure grid was off by 3.1e-1 in radius at the
+  low-pressure end, now 3.9e-5. The light-curve engine
+  (`ChamberlainElliot1997Model`) has no RK4 and is untouched; the
+  tabulated-atmosphere benchmarks are unaffected. Regression pins in
+  `tests/test_CE97_atmosphere.py` re-derived: reference-radius values
+  unchanged (zero integration steps there), the 650-km-aloft pins moved
+  by −1.7e-2.
 
 ## [1.1.0] — 2026-07-22 — Labeling and other improvements to shadowmap
 

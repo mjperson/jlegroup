@@ -160,16 +160,14 @@ def test_profile_matches_ce97_rk4_hydrostatic_integration(b):
         radii, r_h, lam_hi, b, planetDistance=D,
         planetMass=PHYS["planetMass"],
         meanMolecularMass=PHYS["meanMolecularMass"])
-    # Reference-side limitation (documented, like the steep-clear
-    # precedent): CE97.Atmosphere's rk4 call passes the ALREADY-stepped
-    # radius as the stage origin, so its stages sample one step beyond
-    # the integration interval; the resulting drift reaches ~7e-3 over
-    # this 500 km span (measured 2026-08-28). The EY92 closed form is
-    # the exact solution of the same hydrostatic ODE (both anchor at
-    # the reference radius, where they agree exactly), so the tolerance
-    # documents CE97's integrator, not the profile generation.
+    # The EY92 closed form is the exact solution of the same hydrostatic
+    # ODE (both anchor at the reference radius, where they agree
+    # exactly), so the tolerance measures CE97's RK4 truncation at 1-km
+    # steps: max 4.6e-9 measured 2026-08-28 with the stage-origin fix
+    # (the pre-fix integrator, whose stages sampled one step beyond each
+    # interval, drifted to ~7e-3 over this 500 km span).
     rel = np.abs(mine.NumDensity.to_numpy() / atm.numberdensityProfile - 1)
-    assert float(rel.max()) < 1.5e-2
+    assert float(rel.max()) < 5e-8
     k = int(np.argmin(np.abs(radii - PHYS["referenceRadius"])))
     assert rel[k] < 1e-8  # exact at the shared anchor
 

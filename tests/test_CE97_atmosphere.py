@@ -13,6 +13,14 @@ temperature columns unchanged; pressure/number-density shifted <= 2e-5
 (kB -3.5e-7, G +2.2e-8 accumulated hydrostatically); refractivity column
 scaled by x0.98692 (the 1-bar -> 1-atm fix). The pins below freeze the
 post-migration default outputs.
+
+Re-pinned 2026-08-28 for the RK4 stage-origin fix: the builders' rk4 call
+sites had passed the already-stepped destination radius as the stage
+origin, so every step's stages sampled one full interval beyond the step
+(isothermal closed-form drift 2.5e-2 over ~15 scale heights at 1-km
+resolution; 1.6e-7 after the fix). The iloc[0] pins sit at the reference
+radius (zero integration steps) and did not move; the 650-km-aloft pins
+dropped by 1.7e-2.
 """
 import numpy as np
 import pytest
@@ -57,12 +65,13 @@ def test_refractivity_column_matches_physicaldata(constants):
 
 
 def test_default_output_pins():
-    """Post-migration regression pins (CODATA-2022 defaults)."""
+    """Post-migration regression pins (CODATA-2022 defaults), re-derived
+    2026-08-28 with the RK4 stage-origin fix (see module docstring)."""
     p = iso_atmosphere().atmosphericProfile
     assert p["NumDensity"].iloc[0] == pytest.approx(1.0867618643280858e22, rel=1e-12)
     assert p["Refractivity"].iloc[0] == pytest.approx(1.2011729796843493e-07, rel=1e-12)
-    assert p["NumDensity"].iloc[650] == pytest.approx(5.0155848934726104e16, rel=1e-12)
-    assert p["Refractivity"].iloc[650] == pytest.approx(5.543611023816277e-13, rel=1e-12)
+    assert p["NumDensity"].iloc[650] == pytest.approx(4.931606864101596e16, rel=1e-12)
+    assert p["Refractivity"].iloc[650] == pytest.approx(5.450792032757947e-13, rel=1e-12)
 
 
 def test_vintage_switch_moves_hydrostatics_as_G_predicts():
