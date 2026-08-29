@@ -7,7 +7,7 @@ the recorded version-bump commits; from v0.9.0 onward, tagging happens at releas
 Version scheme: `0.N.0` during development; `1.0.0` (2026-07-18) is the first
 public release.
 
-## [Unreleased]
+## [1.2.0] — 2026-08-28 — Fitted atmospheres and builder accuracy
 
 - **EY92: atmosphere generation from a fitted model** (newly written) — the
   physical-interpretation layer for the Saunders workflow (EPQ03 boundary fit →
