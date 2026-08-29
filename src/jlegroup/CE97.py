@@ -17,6 +17,10 @@ Changes by Michael Person:
   passed the already-stepped destination as the stage origin, so every
   step's stages sampled one full interval beyond the step (isothermal
   closed-form drift 2.5e-2 over 10 scale heights; 1.6e-7 after the fix).
+- Fixed the atmosphere builders' anchor snap: the reference value was
+  seeded at the nearest grid point without integrating the fractional
+  first step from the true reference coordinate, offsetting the whole
+  profile by O(grid spacing) whenever the reference is not a grid point.
 """
 
 import numpy as np
@@ -113,7 +117,24 @@ class Atmosphere:
         k4 = func(y+k3*dt, t+dt)
     
         return y+dt*(k1+2*k2+2*k3+k4)/6
-    
+
+    def integrateToGrid(self, func, y, t, tGrid, k):
+
+        '''Carry the reference value y at coordinate t onto the grid point
+        tGrid[k], integrating func with RK4 sub-steps no longer than the
+        grid spacing adjacent to k (a single step in the usual case of a
+        reference inside a grid interval; more when the reference lies
+        beyond a grid end). Exact no-op when t already equals tGrid[k].'''
+
+        if tGrid[k] == t:
+            return y
+        spacing = np.min(np.abs(np.diff(tGrid[max(k-1,0):k+2])))
+        n = max(1, int(np.ceil(np.abs(tGrid[k]-t)/spacing)))
+        dt = (tGrid[k]-t)/n
+        for i in range(0,n):
+            y = self.rk4(func, y, t+i*dt, dt)
+        return y
+
     def getTemperatureProfile(self):
         
         '''Generate temperature profile for atmosphere with temperature gradient
@@ -137,10 +158,17 @@ class Atmosphere:
         
         '''Generate pressure profile from reference pressure and (d/dr)P
         '''
-    
-        pressureProfile = [self.referencePressure]
+
         #find the index where r=r_ref
         k = np.argmin(np.square(self.radialDistance-self.referenceRadius))
+
+        #seed grid point k by integrating the fractional first step from the
+        #true reference radius, which is generally NOT a grid point — seeding
+        #its value at radialDistance[k] directly would offset the whole
+        #profile by O(grid spacing)
+        pressureProfile = [self.integrateToGrid(self.dP, self.referencePressure,
+                                                self.referenceRadius,
+                                                self.radialDistance, k)]
 
         for i in range(0,k):
 
@@ -273,7 +301,24 @@ class AtmospherefromTprofile:
         k4 = func(y+k3*dt, t+dt)
     
         return y+dt*(k1+2*k2+2*k3+k4)/6
-    
+
+    def integrateToGrid(self, func, y, t, tGrid, k):
+
+        '''Carry the reference value y at coordinate t onto the grid point
+        tGrid[k], integrating func with RK4 sub-steps no longer than the
+        grid spacing adjacent to k (a single step in the usual case of a
+        reference inside a grid interval; more when the reference lies
+        beyond a grid end). Exact no-op when t already equals tGrid[k].'''
+
+        if tGrid[k] == t:
+            return y
+        spacing = np.min(np.abs(np.diff(tGrid[max(k-1,0):k+2])))
+        n = max(1, int(np.ceil(np.abs(tGrid[k]-t)/spacing)))
+        dt = (tGrid[k]-t)/n
+        for i in range(0,n):
+            y = self.rk4(func, y, t+i*dt, dt)
+        return y
+
     def getTemperatureFunction(self):
 
         self.temperature_func = interpolate.CubicSpline(self.radialDistance,self.temperatureProfile)
@@ -288,10 +333,17 @@ class AtmospherefromTprofile:
         
         '''Generate pressure profile from reference pressure and (d/dr)P
         '''
-    
-        pressureProfile = [self.referencePressure]
+
         #find the index where r=r_ref
         k = np.argmin(np.square(self.radialDistance-self.referenceRadius))
+
+        #seed grid point k by integrating the fractional first step from the
+        #true reference radius, which is generally NOT a grid point — seeding
+        #its value at radialDistance[k] directly would offset the whole
+        #profile by O(grid spacing)
+        pressureProfile = [self.integrateToGrid(self.dP, self.referencePressure,
+                                                self.referenceRadius,
+                                                self.radialDistance, k)]
 
         for i in range(0,k):
 
@@ -425,7 +477,24 @@ class AtmospherefromTpProfile:
         k4 = func(y+k3*dt, t+dt)
     
         return y+dt*(k1+2*k2+2*k3+k4)/6
-    
+
+    def integrateToGrid(self, func, y, t, tGrid, k):
+
+        '''Carry the reference value y at coordinate t onto the grid point
+        tGrid[k], integrating func with RK4 sub-steps no longer than the
+        grid spacing adjacent to k (a single step in the usual case of a
+        reference inside a grid interval; more when the reference lies
+        beyond a grid end). Exact no-op when t already equals tGrid[k].'''
+
+        if tGrid[k] == t:
+            return y
+        spacing = np.min(np.abs(np.diff(tGrid[max(k-1,0):k+2])))
+        n = max(1, int(np.ceil(np.abs(tGrid[k]-t)/spacing)))
+        dt = (tGrid[k]-t)/n
+        for i in range(0,n):
+            y = self.rk4(func, y, t+i*dt, dt)
+        return y
+
     def getTemperatureFunction(self):
         
         # temperature as a function of pressure
@@ -453,10 +522,17 @@ class AtmospherefromTpProfile:
         NOTE: This subroutine looks similar to the one for an atmosphere from a T-radius profile but 
            you have to reverse the order b/c pressure is inverse to radius. 
         '''
-    
-        radius = [self.referenceRadius] 
+
         #find the index where p=p_ref
         k = np.argmin(np.square(self.pressureProfile-self.referencePressure))
+
+        #seed grid point k by integrating the fractional first step from the
+        #true reference pressure, which is generally NOT a grid point —
+        #seeding its radius at pressureProfile[k] directly would offset the
+        #whole profile by O(grid spacing)
+        radius = [self.integrateToGrid(self.dr, self.referenceRadius,
+                                       self.referencePressure,
+                                       self.pressureProfile, k)]
 
         for i in range(0,k):
 
