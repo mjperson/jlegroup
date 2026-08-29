@@ -50,6 +50,34 @@ public release.
   `tests/test_CE97_atmosphere.py` re-derived: reference-radius values
   unchanged (zero integration steps there), the 650-km-aloft pins moved
   by −1.7e-2.
+- **Fixed (present since the original 2021 implementation): anchor snap
+  in the CE97 atmosphere builders.** All three builders seed the
+  integration at the grid point *nearest* the reference coordinate
+  (`Atmosphere.getPressureProfile` and `AtmospherefromTprofile
+  .getPressureProfile` at the radius grid point nearest
+  `referenceRadius`; `AtmospherefromTpProfile.getRadius` at the pressure
+  grid point nearest `referencePressure`) but assigned the reference
+  *value* there without integrating the fractional first step between
+  the true reference coordinate and that grid point, offsetting the
+  whole profile by O(grid spacing) — first order in resolution —
+  whenever the reference is off-grid. That is the *normal* case:
+  `Atmosphere`'s `arange` grid contains `referenceRadius` only when
+  `referenceRadius − planetRadius` is an exact multiple of `resolution`,
+  and the other two classes take user grids verbatim. Each builder now
+  carries the reference value onto grid point k with a fractional RK4
+  first step (new per-class helper `integrateToGrid`), sub-stepped at
+  the adjacent grid spacing so a reference beyond either grid end is
+  integrated rather than snapped, and an exact no-op branch when the
+  reference is on-grid — differentially verified bit-identical for
+  on-grid references, so no existing pin moved. Measured against the
+  isothermal hydrostatic closed form (new regression tests): off-grid
+  profile error 8.2e-3 → 1.8e-8 (`Atmosphere`, 0.3-km snap at 1-km
+  resolution), 1.1e-2 → 1.3e-8 (`AtmospherefromTprofile`, 0.4-km snap),
+  and radius error 2.7e-3 → 3.0e-5 (`AtmospherefromTpProfile`, 40-point
+  geomspace grid); grid refinement now converges at fourth order
+  (~16× per halving, previously ~1–1.5×, the snap distance). The
+  light-curve engine and the tabulated-atmosphere benchmarks are
+  unaffected.
 
 ## [1.1.0] — 2026-07-22 — Labeling and other improvements to shadowmap
 
